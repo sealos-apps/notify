@@ -21,8 +21,6 @@ env:
   GHCR_REPO: ghcr.io/${{ github.repository }}
   GHCR_CLUSTER_REPO: ghcr.io/${{ github.repository }}-cluster
   DOCKERHUB_REPO: ${{ secrets.DOCKERHUB_REPO != '' && secrets.DOCKERHUB_REPO || secrets.DOCKERHUB_USERNAME != '' && format('{0}/{1}', secrets.DOCKERHUB_USERNAME, 'sealos-notify') || '' }}
-  ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
-  ALIYUN_REPO: ${{ secrets.ALIYUN_REPO != '' && secrets.ALIYUN_REPO || (secrets.ALIYUN_REGISTRY != '' && secrets.ALIYUN_USERNAME != '') && format('{0}/{1}/{2}', secrets.ALIYUN_REGISTRY, secrets.ALIYUN_USERNAME, 'sealos-notify') || '' }}
 
 jobs:
   docker:
@@ -35,6 +33,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -45,6 +45,19 @@ jobs:
         id: source
         run: |
           echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Resolve Aliyun image
+        id: aliyun
+        if: env.ALIYUN_REGISTRY != ''
+        env:
+          HAS_CREDENTIALS: ${{ secrets.ALIYUN_USERNAME != '' && secrets.ALIYUN_PASSWORD != '' }}
+          ALIYUN_REPO_PREFIX: ${{ secrets.ALIYUN_REPO_PREFIX || format('{0}/{1}', env.ALIYUN_REGISTRY, secrets.ALIYUN_USERNAME) }}
+        run: |
+          if [[ "$HAS_CREDENTIALS" != true ]]; then
+            echo "::error::ALIYUN_USERNAME and ALIYUN_PASSWORD are required when ALIYUN_REGISTRY is set"
+            exit 1
+          fi
+          echo "image=${ALIYUN_REPO_PREFIX%/}/sealos-notify" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
@@ -67,12 +80,15 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Login to Aliyun Registry
-        if: env.ALIYUN_REGISTRY != '' && env.ALIYUN_REPO != ''
+        if: env.ALIYUN_REGISTRY != ''
         uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        env:
+          ALIYUN_USERNAME: ${{ secrets.ALIYUN_USERNAME }}
+          ALIYUN_PASSWORD: ${{ secrets.ALIYUN_PASSWORD }}
         with:
           registry: ${{ env.ALIYUN_REGISTRY }}
-          username: ${{ secrets.ALIYUN_USERNAME }}
-          password: ${{ secrets.ALIYUN_PASSWORD }}
+          username: ${{ env.ALIYUN_USERNAME }}
+          password: ${{ env.ALIYUN_PASSWORD }}
 
       - name: Extract Docker metadata
         id: meta
@@ -81,7 +97,7 @@ jobs:
           images: |
             ${{ env.GHCR_REPO }}
             ${{ env.DOCKERHUB_REPO }}
-            ${{ env.ALIYUN_REPO }}
+            ${{ steps.aliyun.outputs.image }}
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
